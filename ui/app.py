@@ -31,7 +31,6 @@ DELAY_CAP = 600                      # delay (s) at which a vehicle is fully red
 MAP_STYLE = "https://basemaps.cartocdn.com/gl/positron-gl-style/style.json"
 DAYS = ["Hétfő", "Kedd", "Szerda", "Csütörtök", "Péntek", "Szombat", "Vasárnap"]
 MIN_CELL_PINGS = 500                 # heatmap cells with fewer pings are hidden (too noisy)
-LATE_CUTOFF = 180                    # "late" = more than 3 minutes behind schedule
 MIN_ROUTE_PINGS = 1000               # routes with fewer pings are left out of the dropout ranking
 
 st.set_page_config(page_title="Budapesti hálózati térkép", layout="wide")
@@ -83,22 +82,19 @@ def route_names(route_ids: pd.Series) -> pd.Series:
 
 @st.cache_data(show_spinner="Óra × nap rács készítése...")
 def week_grid(routes: tuple[str, ...]) -> pd.DataFrame:
-    """Átlagos késés és a késő pingek aránya óránként és a hét napjai szerint."""
+    """Átlagos késés óránként és a hét napjai szerint."""
     df = load_data()
     if routes:
         df = df[df["route_id"].isin(routes)]
     grid = (
-        df.assign(day=df["time"].dt.dayofweek, hour=df["time"].dt.hour,
-                  late=df["delay_seconds"] > LATE_CUTOFF)
+        df.assign(day=df["time"].dt.dayofweek, hour=df["time"].dt.hour)
         .groupby(["day", "hour"])
-        .agg(avg_delay=("delay_seconds", "mean"), late_share=("late", "mean"),
-             pings=("delay_seconds", "size"))
+        .agg(avg_delay=("delay_seconds", "mean"), pings=("delay_seconds", "size"))
         .reset_index()
     )
     grid = grid[grid["pings"] >= MIN_CELL_PINGS]
     grid["day_name"] = grid["day"].map(dict(enumerate(DAYS)))
     grid["avg_delay_min"] = (grid["avg_delay"] / 60).round(2)
-    grid["late_pct"] = (grid["late_share"] * 100).round(1)
     return grid
 
 
@@ -274,9 +270,8 @@ with tab_map:
 # =====================================================================
 with tab_when:
     grid = week_grid(tuple(routes))
-    metric = st.radio("Színezés", ["Átlagos késés (perc)", f"Késő pingek (> {LATE_CUTOFF // 60} perc, %)"],
-                      horizontal=True)
-    field = "avg_delay_min" if metric.startswith("Átlagos") else "late_pct"
+    metric = "Átlagos késés (perc)"
+    field = "avg_delay_min"
 
     if grid.empty:
         st.info("A kiválasztott járatokhoz nincs elég adat.")
@@ -290,7 +285,6 @@ with tab_when:
                 color=alt.Color(f"{field}:Q", title=metric, scale=alt.Scale(scheme="yelloworangered")),
                 tooltip=[alt.Tooltip("day_name:N", title="Nap"), alt.Tooltip("hour:O", title="Óra"),
                          alt.Tooltip("avg_delay_min:Q", title="Átl. késés (perc)"),
-                         alt.Tooltip("late_pct:Q", title="Késő pingek (%)"),
                          alt.Tooltip("pings:Q", title="Pingek", format=",")],
             )
             .properties(height=320)
